@@ -14,13 +14,15 @@ class OptResult(NamedTuple):
     Optimisation results.
 
     Attributes:
-        params (NDArray):
-            Optimised parameters array.
-        covar (NDArray):
-            Optimised parameters covariance matrix.
+        params (NDArray): Optimised parameters array.
+        covar (NDArray): Optimised parameters covariance matrix.
+        chi2 (float): Reduced fit chi-square factor.
+        status (int): Fit out status.
     """
     params: NDArray
     covar: NDArray
+    chi2: float
+    status: int
 
 @dataclass(frozen=True)
 class SimType:

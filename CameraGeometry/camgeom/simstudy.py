@@ -4,7 +4,7 @@ This module is intended for benchmarking the performance of a LEM-X camera accou
 such as mask and/or SDDs (or even whole detector plane) rotations and/or shifts with respect to the nominal design.
 """
 
-from functools import partial
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any, Callable, Optional
 import warnings
@@ -12,7 +12,7 @@ import warnings
 import numpy as np
 from numpy.typing import NDArray
 import pandas as pd
-from scipy.optimize import curve_fit
+from scipy.optimize import least_squares
 from tqdm import tqdm
 
 from bloodmoon.coords import (
@@ -133,190 +133,158 @@ def srcdmap_to_df(dmap: dict[str, dict[str, float]], set_srcID_col: bool = True)
 
 # -----------   source PSF fit    -----------
 
+def _get_covar_from_jac(jac: NDArray, scale: float = 1.0):
+    """Computes CoVar matrix from Jacobian via SVD, accounting for rank-deficiency."""
+    _, s, vt = np.linalg.svd(jac, full_matrices=False)
+
+    if not s.size or not s[0]:
+        return np.full((jac.shape[1], jac.shape[1]), np.inf, dtype=np.float64)
+
+    thresh = np.finfo(float).eps * max(jac.shape) * s[0]
+    s_inv = np.divide(1.0, s, out=np.zeros_like(s), where=s > thresh)
+    pcov = (vt.T * np.square(s_inv)) @ vt
+
+    return scale * pcov
+
 def solver(
-    func: Callable[[NDArray, tuple[float, ...]], Any],
-    xdata: NDArray,
-    ydata: NDArray,
+    func: Callable[[NDArray], Any],
+    x0: NDArray,
+    abs_sigma: bool = False,
     verbose: bool = False,
-    **kwargs: Any,
+    **kwargs,
 ) -> OptResult:
     """
     Defines the fit solver for the source model parameters optimisation.
-    The optimisation routine is performed with scipy's `curve_fit`.
-    """
-    popt, pcov, info, msg, iflag = curve_fit(
-        f=func,
-        xdata=xdata,
-        ydata=ydata,
-        full_output=True,
-        **kwargs,
-    )
-    errs = np.sqrt(np.diag(pcov))
-    if verbose:
-        def comp_param_gain(start: float, optm: float) -> float:
-            """Computes the optimised parameter value gain wrt start."""
-            if start:
-                return float(np.sign(start) * (optm - start) * 100 / start)
-            return float(optm)
+    The optimisation procedure is performed with scipy's `least_squares`.
 
-        routine_status = [
-            'Convergence in chi-square values',
-            'Convergence in parameter values',
-            'Convergence in both chi-square and parameter values',
-            'Convergence in orthogonality',
-        ]
-        print('\n## Optimisation Results:')
-        start_vals = (
-            kwargs['p0'] if 'p0' in kwargs.keys() else np.ones_like(popt)
-        )
-        for idx, (s, p, dp) in enumerate(zip(start_vals, popt, errs)):
+    # Notes:
+        * `abs_sigma` refers to measurements uncertainties for
+          uncorrelated residuals (i.e., `w_i = 1 / sigma_i`).
+    """
+    res = least_squares(fun=func, x0=x0, **kwargs)
+
+    dof = max(1, res.fun.size - res.x.size)
+    chi2 = float(2 * res.cost / dof)
+    pcov = _get_covar_from_jac(res.jac, scale=1.0 if abs_sigma else chi2)
+    out = OptResult(res.x, pcov, chi2, int(res.status))
+
+    if verbose:
+        errs = np.sqrt(np.clip(np.diag(pcov), a_min=0.0, a_max=None))
+        get_par_gain = lambda st, opt: (opt - st) * 100 / abs(st) if st else opt
+
+        print(f'\n## Optimisation Results:')
+        for idx, (s, p, dp) in enumerate(zip(x0, res.x, errs)):
             print(
                 f'  * p[{idx}]:\n'
-                f'      - START.: {float(s):.7f}\n'
-                f'      - OPTIM.: {float(p):.7f} +/- {float(dp):.7f}\n'
-                f'      - GAIN.: {comp_param_gain(s, p):.3f} %'
+                f'      - START: {float(s):.7f}\n'
+                f'      - OPTIM: {float(p):.7f} +/- {float(dp):.7f}\n'
+                f'      - GAIN: {float(get_par_gain(s, p)):.3f} %'
             )
-        print(
-            f'\n## Fit Report:\n'
-            f'  - func calls (also # of iters): {info['nfev']}\n'
-            f'  - procedure msg: {msg}\n'
-            f'  - success status {iflag}: {routine_status[iflag - 1]}\n'
-        )
-    return OptResult(popt, pcov)
+
+    return out
 
 
-def config_optimiser(
+def fitter(
     camera: CodedMaskCamera,
+    skymap: NDArray,
+    arg_sky: tuple[int, int],
     vignetting: bool | Callable[[CodedMaskCamera, NDArray, float, float], NDArray],
     psfy: bool | Callable[[CodedMaskCamera, NDArray], NDArray],
-    fit_weights: Optional[NDArray | Callable[[NDArray], NDArray]] = None,
-    cam_coding_power: float = 0.85,
+    weights: Optional[NDArray] = None,
     psf_crp_xyoff: tuple[int, int] = (0, 0),
+    cam_coding_power: float = 0.85,
+    abs_sigma: bool = False,
+    use_cached: bool = True,
     verbose: bool = False,
-) -> Callable[[NDArray, tuple[int, int]], OptResult]:
+) -> OptResult:
     """
-    Configures source params optimiser 
+    Performs single point-like source PSF and parameters fit procedure.
     """
-    def process_skyimg(
-        sky: NDArray,
-        pos: tuple[int, int],
-    ) -> NDArray:
-        """
-        Processes the sky image for optimisation.
-        """
-        rows, cols = crop_source_psf(camera, pos, *psf_crp_xyoff)
-        cropped = sky[rows, cols]
-        return cropped.ravel()
+    # process source PSF (crop + flattening for optimised fit performance)
+    rows, cols = crop_source_psf(camera, arg_sky, *psf_crp_xyoff)
+    process_arr: Callable[[NDArray], NDArray] = lambda arr: arr[rows, cols].ravel()
 
-    def _ModelShiftFluence(arg_sky: tuple[int, int]) -> Callable[[NDArray, float, float, float], NDArray]:
-        """
-        Initialises the source model.
-        """
-        def f(x: NDArray, shift_x: float, shift_y: float, fluence: float) -> NDArray:
-            """Models the source sky image."""
-            modeled = model_sky(camera, shift_x, shift_y, fluence, vignetting, psfy)
-            return process_skyimg(modeled, arg_sky)
+    # since sky decoding is linear wrt counts, we compute a normalised model
+    def _norm_model(shift_x: float, shift_y: float) -> NDArray:
+        """Computes normalised source PSF."""
+        sky = model_sky(camera, shift_x, shift_y, 1.0, vignetting, psfy)
+        return process_arr(sky)
+
+    get_norm_model = (
+        lru_cache(maxsize=64)(_norm_model) if use_cached else _norm_model
+    )
+
+    sky_ydata = process_arr(skymap)
+    w = process_arr(weights) if weights is not None else np.ones_like(sky_ydata)
+
+    sx_start, sy_start = pos2shift(camera, *arg_sky)
+    sky_peak = skymap[*arg_sky]
+    cts_start = sky_peak / cam_coding_power if psfy else sky_peak
+    p0 = np.array([sx_start, sy_start, cts_start])
+
+    # define fit params boundaries
+    #   * source shifts are allowed to fluctuate in a 4x4 binning element box 
+    #     as the PSF peak position is close enough to the true source coords;
+    #     A small box also account for superimposed or close sources, which
+    #     may introduce biases in the PSF and params fit procedure
+    #   * the box is built from the digital upsampling to account for both
+    #     vignetting and inclined penetration from off-axis photons
+    #   * the fluence cannot be smaller than the one observed at the peak due
+    #     to instrumental effects action (lower value is just for precaution)
+    halfbox_x, halfbox_y = (
+        2 * camera.specs.mask_deltax / camera.upscale_f.x,
+        2 * camera.specs.mask_deltay / camera.upscale_f.y,
+    )
+    low_bnd = (
+        max(sx_start - halfbox_x, camera.bins_sky.x[0]),
+        max(sy_start - halfbox_y, camera.bins_sky.y[0]),
+        0.9 * cts_start,
+    )
+    up_bnd = (
+        min(sx_start + halfbox_x, camera.bins_sky.x[-1]),
+        min(sy_start + halfbox_y, camera.bins_sky.y[-1]),
+        1.4 * cts_start,
+    )
+
+    # define model Jacobian and diff steps 5000x smaller
+    # than single oversampled binning grid element
+    dsx, dsy = 1e-4 * halfbox_x, 1e-4 * halfbox_y
+
+    def jac(pars: NDArray) -> NDArray:
+        sx, sy, cts = pars
+        f0 = get_norm_model(sx, sy)
         
-        return f
-
-    def optimiser(
-        sky: NDArray,
-        arg_sky: tuple[int, int],
-    ) -> OptResult:
-        """
-        Performs the optimization to fit a point source model to sky image data.
-        """
-        model_func = _ModelShiftFluence(arg_sky)
-        sky_peak = sky[*arg_sky]
-
-        # setup solver params
-        # * setup source data + std
-        sky_ydata = process_skyimg(sky, arg_sky)
-        if fit_weights is not None:
-            weights = (
-                fit_weights if isinstance(fit_weights, np.ndarray)
-                else fit_weights(sky_ydata)
-            )
-        else:
-            weights = np.ones_like(sky_ydata)
-        # * extract source coords and counts starting values
-        sx_start, sy_start = pos2shift(camera, *arg_sky)
-        cts_start = (
-            sky_peak / cam_coding_power if psfy is not False else sky_peak
-        )
-        start_params_vals = np.array([sx_start, sy_start, cts_start])
-        # * setup fit params boundaries
-        #    - the shifts are allowed to fluctuate in a small pixel box since
-        #      the extracted position is close enough to the true source pos
-        #      A small box also account for superimposed or close sources,
-        #      which may introduce biases in the source fit procedure
-        #    - the box is built from the digital upsampling to account for both
-        #      vignetting and inclined penetration from off-axis photons
-        #    - the fluence cannot be smaller than the one observed at the peak,
-        #      and we insert a lower value just for precaution (if simulating
-        #      for example an infinite detector spatial resolution)
-        halfbox_x, halfbox_y = (
-            2 * camera.specs.mask_deltax / camera.upscale_f.x,
-            2 * camera.specs.mask_deltay / camera.upscale_f.y,
-        )
-        bounds = [
-            (
-                max(sx_start - halfbox_x, camera.bins_sky.x[0]),
-                max(sy_start - halfbox_y, camera.bins_sky.y[0]),
-                0.95 * sky_peak,
-            ),
-            (
-                min(sx_start + halfbox_x, camera.bins_sky.x[-1]),
-                min(sy_start + halfbox_y, camera.bins_sky.y[-1]),
-                1.4 * sky_peak,
-            ),
-        ]
-        # perform optimisation
-        slvr_kwargs = {
-            # - solver kwargs
-            'p0': start_params_vals,
-            'sigma': weights,
-            'bounds': bounds,
-            'method': 'trf',
-            # - least square kwargs
-            'jac': '3-point',
-            'ftol': 1e-8,
-            'xtol': 1e-8,
-            'x_scale': 'jac',
-            'loss': 'linear',
-        }
-        result = solver(
-            func=model_func,
-            xdata=np.arange(len(sky_ydata)),
-            ydata=sky_ydata,
-            verbose=verbose,
-            **slvr_kwargs,
-        )
-
-        return result
-    
-    return optimiser
-
-
-def config_fitter(
-    optimiser: Callable[[NDArray, tuple[int, int]], OptResult],
-) -> Callable[[tuple[int, int], NDArray], tuple[NDArray, NDArray]]:
-    """
-    Configures source candidates parameters fitter.
-    """
-    def fitter(arg_sky: tuple[int, int], sky: NDArray) -> tuple[NDArray, NDArray]:
-        """Performs the optimisation of the source candidate params."""
-        try:
-            params: OptResult = optimiser(
-                sky=sky,
-                arg_sky=arg_sky,
-            )
-        except Exception as e:
-            raise RuntimeError(f"Optimization failed: {str(e)}") from e
+        h_x = dsx if sx + dsx <= up_bnd[0] else -dsx
+        f1_sx = (get_norm_model(sx + h_x, sy) - f0) / h_x
+        h_y = dsy if sy + dsy <= up_bnd[1] else -dsy
+        f1_sy = (get_norm_model(sx, sy + h_y) - f0) / h_y
         
-        return params.params, params.covar
-    
-    return fitter
+        J = np.empty((sky_ydata.size, 3), dtype=np.float64)
+        J[:, 0] = w * cts * f1_sx
+        J[:, 1] = w * cts * f1_sy
+        J[:, 2] = w * f0
+        return J
+
+    def objective(pars: NDArray) -> NDArray:
+        sx, sy, cts = pars
+        return w * (cts * get_norm_model(sx, sy) - sky_ydata)
+
+    slv_kws = dict(
+        jac=jac,
+        bounds=(low_bnd, up_bnd),
+        method='trf',
+        ftol=1e-8,
+        xtol=1e-8,
+        x_scale='jac',
+    )
+    result = solver(
+        func=objective,
+        x0=p0,
+        abs_sigma=abs_sigma,
+        verbose=verbose,
+        **slv_kws,
+    )
+    return result
 
 
 # ------   analysis   ------
@@ -325,13 +293,36 @@ def fit_src_in_skygrid(
     camera: CodedMaskCamera,
     sdl: DataLoader,
     ctg: CatalogueLoader,
-    config_optim: Callable[[NDArray], Callable[[NDArray, tuple[int, int]], OptResult]],
-    psf_crp_xyoff: tuple[int, int] = (0, 0),
+    src_fitter: Callable[[NDArray, tuple[int, int], NDArray], OptResult],
     log_progress: bool = True,
     **phs_corr,
 ) -> dict[str, dict[str, float]]:
     """
-    Doc...
+    Reconstructs and fits each catalogued point-like source across the sky field,
+    building an output log with data from fitted and true source parameters.
+
+    Args:
+        camera (CodedMaskCamera):
+            Coded-mask camera model defining geometry and binning.
+        sdl (DataLoader):
+            Instance with exposure photon event list.
+        ctg (CatalogueLoader):
+            Source catalogue. Entries with `ID == '-1'` are
+            treated as CXB and excluded from the fitted target list.
+        src_fitter (Callable[[NDArray, tuple[int, int], NDArray], OptResult]):
+            Pre-configured point-source PSF fitter accepting
+            `(skymap, arg_sky, weights)` and returning an `OptResult`.
+        log_progress (bool):
+            Whether to display a `tqdm` progress bar over catalogue sources.
+        **phs_corr:
+            Optional keyword arguments forwarded to `bloodmoon.mask.count`
+            (e.g., mask-SDDplane relative rotation corrections).
+
+    Returns:
+        Mapping `{srcID: metrics}` where each inner dictionary stores fitted sky
+        shifts (`[mm]`), true and residuals angular coords (`[deg]`, `[arcmin]`),
+        true/fitted/cross-correlation peak counts, relative and sigma-normalised count
+        residuals, and peak SNR.
     """
     out_dmap: dict[str, dict[str, float]] = {}
     src_list = ctg.DLdata[(ctg.DLdata['ID'] != '-1')]  # exclude CXB
@@ -364,24 +355,26 @@ def fit_src_in_skygrid(
         src_pos = equatorial2pos(sdl, camera, *src_coords)
         src_peak = find_boxmax(skymap, src_pos, boxsize=2 * camera.upscale_f.x + 1)
 
-        rows, cols = crop_source_psf(camera, src_peak, *psf_crp_xyoff)
-        psfvar = varmap[rows, cols]
-        fit_weights = np.pow(np.clip(psfvar, a_min=1.0, a_max=None).ravel(), -0.5)
-
-        optimiser = config_optim(fit_weights=fit_weights)
-        fit_src_pars = config_fitter(optimiser)
-        pars, pcov = fit_src_pars(src_peak, skymap)
-        sx_opt, sy_opt, cts_opt = pars
+        try:
+            pars, pcov, *_ = src_fitter(
+                skymap=skymap,
+                arg_sky=src_peak,
+                weights=np.sqrt(np.clip(varmap, a_min=1.0, a_max=None)),
+            )
+        except Exception as e:
+            print(f"{type(e).__name__} for src {srcID}: {e}")
+            continue
 
         # compute out vals
-        tx_true, ty_true = equatorial2angle(sdl, camera, *src_coords)
+        sx_opt, sy_opt, cts_opt = pars
         tx_opt, ty_opt = map(lambda x: shift2angle(camera, x), (sx_opt, sy_opt))
+
+        tx_true, ty_true = equatorial2angle(sdl, camera, *src_coords)
+        cts_true = src_detector.sum()
         
         cts_peak, var_peak = skymap[*src_peak], varmap[*src_peak]
         peak_sigma = pow(var_peak, 0.5)
         tot_sigma = pow(var_peak + pcov[-1, -1], 0.5)
-
-        cts_true = src_detector.sum()
 
         out_dmap[srcID] = {
             'shiftX_opt [mm]': sx_opt,
@@ -419,24 +412,57 @@ def analyse_camgeom(
     camID: str = 'cam1a',
     psf_crp_xyoff: tuple[int, int] = (0, 0),
     log_progress: bool = True,
-    src_optim_kws: dict[str, Any] = {},
-    phs_corr: dict[str, Any] = {},
+    src_fitter_kws: Optional[dict[str, Any]] = None,
+    phs_corr: Optional[dict[str, Any]] = None,
 ) -> None:
     """
-    Doc...
+    Runs end-to-end geometric benchmarking for a single camera configuration.
+
+    Loads the simulated source catalogue and photon event list for `camID` within
+    `energy_band`, fits catalogued sources and saves output log as a CSV file.
+
+    Args:
+        in_out_fpaths (tuple[str, str]):
+            Tuple `(simpath, outpath)` pointing to data and output directories.
+        camera (CodedMaskCamera):
+            Coded-mask camera model defining geometry and binning.
+        energy_band (tuple[Optional[float], Optional[float]]):
+            `(E_min, E_max)` energy selection bounds in keV.
+        vignetting (bool | Callable[[CodedMaskCamera, NDArray, float, float], NDArray]):
+            Enables/disables vignetting or supplies a custom vignetting model
+            passed to `bloodmoon.optim.model_sky`.
+        psfy (bool | Callable[[CodedMaskCamera, NDArray], NDArray]):
+            Enables/disables detector spatial resolution modeling or supplies a
+            custom PSF blurring callable. When truthy, loads `*reconstructed*.fits`;
+            otherwise loads `*detected*.fits`.
+        camID (str = `'cam1a'`):
+            Analysed LEM-X camera identifier.
+        psf_crp_xyoff (tuple[int, int] = (0, 0)):
+            `(x_off, y_off)` pixel padding around the nominal PSF crop box.
+        log_progress (bool = True):
+            Whether to show a per-source `tqdm` progress bar.
+        src_fitter_kws (Optional[dict[str, Any]] = None):
+            Optional extra keyword arguments forwarded to `fitter`
+            (e.g., `cam_coding_power`, `abs_sigma`, `use_cached`, `verbose`).
+        phs_corr (Optional[dict[str, Any]] = None):
+            Optional keyword arguments forwarded to `bloodmoon.mask.count`
+            (e.g., mask-SDDplane relative rotation corrections).
+
+    Returns:
+        None. Writes `<simname>_<dataset>_<Emin>-<Emax>keV_upx<X>upy<Y>.csv` to `outpath`.
     """
     simpath, outpath = map(Path, in_out_fpaths)
     E_min, E_max = energy_band
     dataset = 'reconstructed' if psfy else 'detected'
 
-    opt_factory = dict(
+    fitter_kws = dict(
         camera=camera,
-        psf_crp_xyoff=psf_crp_xyoff,
         vignetting=vignetting, 
         psfy=psfy,
-        **src_optim_kws,
+        psf_crp_xyoff=psf_crp_xyoff,
+        **(src_fitter_kws or {}),
     )
-    config_optim = partial(config_optimiser, **opt_factory)
+    src_fitter = partial(fitter, **fitter_kws)
 
     ctg = ds.get_catalogue(check_and_pick(simpath, f'{camID}/*sources*.fits'))
     sdl = ds.get_data(check_and_pick(simpath, f'{camID}/*{dataset}*.fits'), E_min=E_min, E_max=E_max)
@@ -445,10 +471,9 @@ def analyse_camgeom(
         camera=camera,
         sdl=sdl,
         ctg=ctg,
-        config_optim=config_optim,
-        psf_crp_xyoff=psf_crp_xyoff,
+        src_fitter=src_fitter,
         log_progress=log_progress,
-        **phs_corr,
+        **(phs_corr or {}),
     )
     src_df = srcdmap_to_df(src_dmap)
 
