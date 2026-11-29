@@ -7,7 +7,6 @@ such as mask and/or SDDs (or even whole detector plane) rotations and/or shifts 
 from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any, Callable, Optional
-import warnings
 
 import numpy as np
 from numpy.typing import NDArray
@@ -15,15 +14,10 @@ import pandas as pd
 from scipy.optimize import least_squares
 from tqdm import tqdm
 
-from bloodmoon.coords import (
-    pos2shift,
-    shift2angle,
-    equatorial2pos,
-    equatorial2shift,
-)
+from bloodmoon.coords import pos2shift, shift2angle, equatorial2pos
 from bloodmoon.images import argmax
-from bloodmoon.mask import CodedMaskCamera
 from bloodmoon.mask import (
+    CodedMaskCamera,
     count,
     decode,
     variance,
@@ -31,78 +25,12 @@ from bloodmoon.mask import (
 from bloodmoon.optim import model_sky
 from bloodmoon.types import CoordEquatorial
 import darksun as ds
-from darksun.benchmarking import source_catalogue_data, crop_source_psf
+from darksun.benchmarking import crop_source_psf
 from darksun.data import DataLoader, CatalogueLoader
 from darksun.filtering import select_source_photons
 
+from .opers import check_and_pick, save_to_csv, equatorial2angle
 from .types import OptResult
-
-
-# ------   I/O operations   ------
-
-def select_sims(
-    parent: str | Path,
-    pattern: str = '*',
-    exclude: tuple[str | Path, ...] = (),
-) -> tuple[Path, ...]:
-    """
-    Globs WM sims with given pattern in parent dir.
-    """
-    def check_fpath(p: str | Path, matches: set[Path]) -> Path:
-        p = Path(p)
-        p = parent / p if not p.is_absolute() else p
-        if p not in matches:
-            warnings.warn(f"Chosen file (to select/exclude) '{p.name}' not in directory.")
-        return p
-
-    parent = Path(parent)
-    matches = set(parent.glob(pattern))
-    if not exclude:
-        return tuple(matches)
-
-    exclude = tuple(check_fpath(p, matches) for p in exclude)
-    return tuple(matches.difference(exclude))
-
-def check_and_pick(parent: Path, pattern: str) -> Path:
-    matches = tuple(parent.glob(pattern))
-    if not matches:
-        raise ValueError(f"A file matching the pattern {str(parent / pattern)} is expected but missing.")
-    f, *extra_matches = matches
-    if extra_matches:
-        raise ValueError(
-            f"Found unexpected extra matches for glob pattern {str(parent / pattern)}."
-            f"File with pattern {pattern} should be unique"
-        )
-    return f
-
-def save_to_csv(df: pd.DataFrame, save_to: str | Path, **kwargs) -> None:
-    """Saves input DataFrame to CSV file."""
-    df.to_csv(save_to, **kwargs)
-    return
-
-def load_from_csv(filepath: str | Path, index_col: int = 0, **kwargs) -> pd.DataFrame:
-    """Load CSV file into DataFrame."""
-    df = pd.read_csv(filepath, index_col=index_col, **kwargs)
-    return df
-
-
-# ------   coords handling   ------
-
-def get_source_coords(sourceID: str, catalogue: CatalogueLoader) -> CoordEquatorial:
-    """Extracts the source RA/Dec coords from catalogue."""
-    data = source_catalogue_data(sourceID, catalogue.DLdata)
-    return CoordEquatorial(data['RA'], data['DEC'])
-
-def equatorial2angle(
-    sdl: DataLoader,
-    camera: CodedMaskCamera,
-    ra: float,
-    dec: float,
-) -> tuple[float, float]:
-    """Converts RA/Dec coords to camera local-frame angular coords."""
-    shifts = equatorial2shift(sdl, camera, ra, dec)
-    tx, ty = map(lambda s: shift2angle(camera, s), shifts)
-    return tx, ty
 
 
 # ------   array operations   ------
