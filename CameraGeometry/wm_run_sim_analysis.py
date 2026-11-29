@@ -161,7 +161,7 @@ if __name__ == '__main__':
     field = 'baseline'
     simpaths = select_sims(f"{sims_parent}/{field}")
     sims += [
-        (p, Path(f"{sims_out}/{p.name}")) for p in simpaths
+        (p, Path(f"{sims_out}/{field}")) for p in simpaths
     ]
 
     # ---------   MASK   ---------
@@ -169,12 +169,12 @@ if __name__ == '__main__':
     # field = 'mask_rots/mask_y_rots'
     # simpaths = select_sims(f"{sims_parent}/{field}")
     # sims += [
-    #     (p, Path(f"{sims_out}/{p.name}")) for p in simpaths
+    #     (p, Path(f"{sims_out}/{field}")) for p in simpaths
     # ]
     field = 'mask_rots/mask_z_rots'
     simpaths = select_sims(f"{sims_parent}/{field}")
     sims += [
-        (p, Path(f"{sims_out}/{p.name}")) for p in simpaths
+        (p, Path(f"{sims_out}/{field}")) for p in simpaths
     ]
 
     # print(len(sims))
@@ -184,14 +184,14 @@ if __name__ == '__main__':
     # field = 'mask_warps/mask_y_warps'
     # simpaths = select_sims(f"{sims_parent}/{field}")
     # sims += [
-    #     (p, Path(f"{sims_out}/{p.name}")) for p in simpaths
+    #     (p, Path(f"{sims_out}/{field}")) for p in simpaths
     # ]
 
     # # - PLATE DEFORMATIONS
     # field = 'mask_expans/mask_x_expans'
     # simpaths = select_sims(f"{sims_parent}/{field}")
     # sims += [
-    #     (p, Path(f"{sims_out}/{p.name}")) for p in simpaths
+    #     (p, Path(f"{sims_out}/{field}")) for p in simpaths
     # ]
 
     # # ---------   DETECTOR PLANE   ---------
@@ -201,7 +201,7 @@ if __name__ == '__main__':
     #     field = f'sdd_plane_deforms/sdd_x_plane_deforms/x_plane_deforms_{val}micron'
     #     simpaths = select_sims(f"{sims_parent}/{field}")
     #     sims += [
-    #         (p, Path(f"{sims_out}/{field}/{p.name}")) for p in simpaths
+    #         (p, Path(f"{sims_out}/{field}/{field}")) for p in simpaths
     #     ]
 
     # # - IN-PLANE SDD ROTATIONS
@@ -210,7 +210,7 @@ if __name__ == '__main__':
     #     field = f'sdd_plane_inrots/sdd_z_plane_inrots/z_plane_inrots_{val}arcmin'
     #     simpaths = select_sims(f"{sims_parent}/{field}")
     #     sims += [
-    #         (p, Path(f"{sims_out}/{field}/{p.name}")) for p in simpaths
+    #         (p, Path(f"{sims_out}/{field}/{field}")) for p in simpaths
     #     ]
 
 
@@ -221,7 +221,7 @@ if __name__ == '__main__':
         camera_factory=get_wfm,
         n_workers=4,
         #
-        psfy=psfy_for_crab,
+        psfy=True,                                      # NOTE: seems to be better with std SDDres somehow .-.
         psf_crp_xyoff=(2 + UPS_FINE, 5 * UPS_COARSE),
         src_fitter_kws=None,
         phs_corr=None,
