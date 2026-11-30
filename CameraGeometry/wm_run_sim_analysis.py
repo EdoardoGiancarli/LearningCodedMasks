@@ -20,7 +20,8 @@ from scipy.ndimage import gaussian_filter
 from scipy.signal import convolve
 
 from bloodmoon.mask import CodedMaskCamera, codedmask
-from camgeom.simstudy import select_sims, analyse_camgeom
+from camgeom.opers import select_sims
+from camgeom.simstudy import analyse_camgeom
 
 # ------   helpers ------
 
@@ -114,7 +115,7 @@ def analyse_geomsims(
 def _psfy_kernel_cached(camera: CodedMaskCamera) -> NDArray:
     """Cached SDD resolution kernel."""
     gauss_kws = {"mode": 'constant', "cval": 0.0}
-    alpha, beta, sigma = 0.37, 0.66, 0.1
+    alpha, beta, sigma = 0.28, 0.60, 0.1
 
     px_ydim = camera.specs.mask_deltay / camera.upscale_f.y
     slit_dim = camera.specs.slit_deltay
@@ -135,34 +136,36 @@ def psfy_for_crab(camera: CodedMaskCamera, shadowgram: NDArray) -> NDArray:
 
 if __name__ == '__main__':
 
-    # basepath: str = '/mnt/dbb8f47e-da06-47bf-8ef5-038092af70f7/Edos_Magnificent_Manor/PhD_AASS/Coding/IROS_Data'
-    # mask_fpath: str = f'{basepath}/Simulations/mask_NTHT_20260129_CORRECTED.fits'
-    # sims_parent: str = f'{basepath}/Simulations/CameraGeometry'
-    # sims_out: str = f'{basepath}/Outputs/OutCameraGeometry'
+    basepath: str = '/mnt/dbb8f47e-da06-47bf-8ef5-038092af70f7/Edos_Magnificent_Manor/PhD_AASS/Coding/IROS_Data'
+    mask_fpath: str = f'{basepath}/Simulations/mask_NTHT_20260129_CORRECTED.fits'
+    sims_parent: str = f'{basepath}/Simulations/CameraGeometry'
+    sims_out: str = f'{basepath}/Outputs/OutCameraGeometry'
 
-    basepath: str = '/mnt/d/PhD_AASS/Coding/Images_fits'
-    mask_fpath: str = f'{basepath}/mask_NTHT_20260129_CORRECTED.fits'
-    sims_parent: str = f'{basepath}/CamGeom'
-    sims_out: str = f'{basepath}/OutputCamGeom'
+    # basepath: str = '/mnt/d/PhD_AASS/Coding/Images_fits'
+    # mask_fpath: str = f'{basepath}/mask_NTHT_20260129_CORRECTED.fits'
+    # sims_parent: str = f'{basepath}/CamGeom'
+    # sims_out: str = f'{basepath}/OutputCamGeom'
 
     # - pars ----------------------------------------------------------------------------------------
     energy_band = (2.0, 50.0)     # [keV]
 
-    UPS_FINE, UPS_COARSE = 2, 1   
+    UPS_FINE, UPS_COARSE = 5, 1
     hide_bulk_els_y = 1.5         # [mm] 
 
-    get_wfm: Callable[[], CodedMaskCamera] = partial(codedmask, mask_fpath, UPS_FINE, UPS_COARSE, hide_bulk_els_y=hide_bulk_els_y)
     # wfm: CodedMaskCamera = codedmask(mask_fpath, 5, 1, hide_bulk_els_y=1.5)
+    get_wfm: Callable[[], CodedMaskCamera] = partial(
+        codedmask, mask_fpath, UPS_FINE, UPS_COARSE, hide_bulk_els_y=hide_bulk_els_y
+    )
 
     # - sim/output filepaths ------------------------------------------------------------------------
     sims: list[tuple[str, str]] = []
 
     # ---------   BASELINE   ---------
-    field = 'baseline'
-    simpaths = select_sims(f"{sims_parent}/{field}")
-    sims += [
-        (p, Path(f"{sims_out}/{field}")) for p in simpaths
-    ]
+    # field = 'baseline'
+    # simpaths = select_sims(f"{sims_parent}/{field}")
+    # sims += [
+    #     (p, Path(f"{sims_out}/{field}")) for p in simpaths
+    # ]
 
     # ---------   MASK   ---------
     # - ROTATIONS
@@ -177,55 +180,84 @@ if __name__ == '__main__':
         (p, Path(f"{sims_out}/{field}")) for p in simpaths
     ]
 
-    # print(len(sims))
-    # exit()
-
-    # # - PLATE WARPING
+    # - PLATE WARPING
     # field = 'mask_warps/mask_y_warps'
-    # simpaths = select_sims(f"{sims_parent}/{field}")
+    # simpaths = select_sims(f"{sims_parent}/{field}", pattern='*y_warps*')
     # sims += [
     #     (p, Path(f"{sims_out}/{field}")) for p in simpaths
     # ]
 
-    # # - PLATE DEFORMATIONS
+    # - PLATE DEFORMATIONS
     # field = 'mask_expans/mask_x_expans'
     # simpaths = select_sims(f"{sims_parent}/{field}")
     # sims += [
     #     (p, Path(f"{sims_out}/{field}")) for p in simpaths
     # ]
 
-    # # ---------   DETECTOR PLANE   ---------
-    # # - DEFORMATIONS
+
+    # ---------   DETECTOR PLANE   ---------
+    # - DEFORMATIONS
     # vals: list[float] = [25.0, 50.0, 75.0, 100.0]  # [micron]
     # for val in vals:
     #     field = f'sdd_plane_deforms/sdd_x_plane_deforms/x_plane_deforms_{val}micron'
     #     simpaths = select_sims(f"{sims_parent}/{field}")
     #     sims += [
-    #         (p, Path(f"{sims_out}/{field}/{field}")) for p in simpaths
+    #         (p, Path(f"{sims_out}/{field}")) for p in simpaths
     #     ]
 
-    # # - IN-PLANE SDD ROTATIONS
+    # - IN-PLANE SDD ROTATIONS
     # vals: list[float] = [1.0, 2.0, 3.0, 4.0]  # [arcmin]
     # for val in vals:
     #     field = f'sdd_plane_inrots/sdd_z_plane_inrots/z_plane_inrots_{val}arcmin'
     #     simpaths = select_sims(f"{sims_parent}/{field}")
     #     sims += [
-    #         (p, Path(f"{sims_out}/{field}/{field}")) for p in simpaths
+    #         (p, Path(f"{sims_out}/{field}")) for p in simpaths
     #     ]
 
 
+    # print(len(sims), [p[-1].name for p in sims])
+    # exit()
+
     # - analyse camera geometry sims ----------------------------------------------------------------
-    analyse_geomsims(
-        sims=sims,
-        energy_band=energy_band,
-        camera_factory=get_wfm,
-        n_workers=4,
-        #
-        psfy=True,                                      # NOTE: seems to be better with std SDDres somehow .-.
-        psf_crp_xyoff=(2 + UPS_FINE, 5 * UPS_COARSE),
-        src_fitter_kws=None,
-        phs_corr=None,
-    )
+    # analyse_geomsims(
+    #     sims=sims,
+    #     energy_band=energy_band,
+    #     camera_factory=get_wfm,
+    #     n_workers=4,
+    #     #
+    #     psfy=True,                                      # NOTE: seems to be better with std SDDres somehow .-.
+    #     psf_crp_xyoff=(2 + UPS_FINE, 5 * UPS_COARSE),
+    #     log_progress=False,
+    #     src_fitter_kws=None,
+    #     phs_corr=None,
+    # )
+
+    # - analyse camera geometry sims | mask-SDDplane Rots Corrections -------------------------------
+    vals: list[float] = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0]  # [arcmin]
+
+    sims_strp = [str(s[0].name) for s in sims]
+    loop = tqdm(enumerate(sims_strp), desc='CamGeom - RotCorrs')
+
+    for idx, s in loop:
+        for val in vals:
+            if str(val) in s:
+                loop.set_description_str(f'R: {val} arcmin')
+                c_angle = -val / 60 # [deg]
+                phs_corr = dict(
+                    rot_angle=(0.0, 0.0, c_angle),
+                    offset_xy=(0.0, 0.0),
+                    centre=(0.0, 0.0),
+                )
+                analyse_camgeom(
+                    in_out_fpaths=sims[idx],
+                    camera=get_wfm(),
+                    energy_band=energy_band,
+                    vignetting=True,
+                    psfy=True,
+                    log_progress=True,
+                    psf_crp_xyoff=(2 + UPS_FINE, 5 * UPS_COARSE),
+                    phs_corr=phs_corr,
+                )
 
 
 # end

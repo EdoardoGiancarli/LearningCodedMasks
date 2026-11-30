@@ -129,8 +129,7 @@ if __name__ == '__main__':
     ID_CAM: str = 'cam1a'
     DIRPATH: str = '/mnt/dbb8f47e-da06-47bf-8ef5-038092af70f7/Edos_Magnificent_Manor/PhD_AASS/Coding/IROS_Data/Simulations/CameraGeometry/mask_warps/mask_y_warps'
 
-    pos_y_warp_vals: list[float] = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0]  # [arcmin]
-    neg_y_warp_vals: list[float] = [-4.0, -3.0, -2.0, -1.5, -1.0, -0.5]  # [arcmin]
+    y_warp_vals: list[float] = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0]  # [arcmin]
 
     CASE_STUDY: list[tuple[tuple[str, str], str]] = [
         # - POSITIVE Y MASK WARPING
@@ -140,18 +139,20 @@ if __name__ == '__main__':
                 (f'{DIRPATH}/SIMS_FOR_MASK_WARPING/pos_{val}arcmin', f'{DIRPATH}/SIMS_FOR_MASK_WARPING/neg_{val}arcmin'),
                 f'{DIRPATH}/y_warps_{val}arcmin/{ID_CAM}/{val}arcmin_2-50keV_1ks_{DATASET}.fits'
             )
-            for val in pos_y_warp_vals
+            for val in y_warp_vals
         ),
         # - NEGATIVE Y MASK WARPING
         # NOTE: negative on the left (X < 0), positive on the right (X >= 0)
         *tuple(
             (
-                (f'{DIRPATH}/SIMS_FOR_MASK_WARPING/neg_{val}arcmin', f'{DIRPATH}/SIMS_FOR_MASK_WARPING/pos_{val}arcmin'),
-                f'{DIRPATH}/y_warps_{val}arcmin/{ID_CAM}/{val}arcmin_2-50keV_1ks_{DATASET}.fits'
+                (f'{DIRPATH}/SIMS_FOR_MASK_WARPING/neg_{-val}arcmin', f'{DIRPATH}/SIMS_FOR_MASK_WARPING/pos_{-val}arcmin'),
+                f'{DIRPATH}/y_warps_{-val}arcmin/{ID_CAM}/{-val}arcmin_2-50keV_1ks_{DATASET}.fits'
             )
-            for val in neg_y_warp_vals
+            for val in y_warp_vals
         )
     ]
+
+    # print(CASE_STUDY)
 
     main(CASE_STUDY, dataset=DATASET, camID=ID_CAM, n_workers=4)
 
