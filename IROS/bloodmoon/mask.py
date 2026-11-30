@@ -18,7 +18,6 @@ from typing import Callable
 import numpy as np
 import numpy.typing as npt
 from scipy.signal import correlate
-from scipy.ndimage import rotate
 
 from .coords import pos2shift
 from .images import _interp
@@ -585,15 +584,30 @@ def psf(camera: CodedMaskCamera) -> npt.NDArray:
     return correlate(camera.mask, camera.decoder, mode="same")
 
 
-def _rotate_coords(
+def _rot_coords_xy(c: npt.NDArray, centre: float, angle: float) -> npt.NDArray:
+    """
+    Accounts for coordinates' projection along X- and Y- tilt axis.
+
+    Args:
+        c: Array of coordinates along the x- or y-axis
+        angle: Rotation angle expressed in [deg]
+        centre: Coordinate of the tilt axis pivot along this axis
+    
+    Returns:
+        Array of de-projected coordinates
+    """
+    angle_rad = np.deg2rad(angle)
+    return (c - centre) / np.cos(angle_rad) + centre
+
+def _rot_coords_z(
     x: npt.NDArray,
     y: npt.NDArray,
     centre: tuple[float, float],
     angle: float,
 ) -> tuple[npt.NDArray, npt.NDArray]:
     """
-    Rotates the given coordinate arrays wrt (x0, y0) by
-    specified angle value in [deg].
+    Rotates given coordinate arrays around Z-axis, wrt (x0, y0) by specified
+    angle value in [deg]. Positive angles refer to counter-clockwise rotations.
 
     Args:
         x: Array of coordinates along the x-axis
@@ -606,47 +620,48 @@ def _rotate_coords(
     """
     angle_rad = np.deg2rad(angle)
     cos_t, sin_t = np.cos(angle_rad), np.sin(angle_rad)
-    rot_matrix2d = np.array(
-        [
-            [cos_t, -sin_t],
-            [sin_t, cos_t],
-        ]
-    )
-    coords = np.concat((x[None, :], y[None, :]), axis=0)
-    centre_ = np.array(centre).reshape(2, 1)
-    rotated = np.matmul(rot_matrix2d, coords - centre_) + centre_
-    return rotated[0, :], rotated[1, :]
 
+    x0, y0 = centre
+    dx, dy = x - x0, y - y0
+    # R @ (x - x0) + x0, but w/o creating 2D arr and broadcasting
+    x_rot, y_rot = (
+        cos_t * dx - sin_t * dy + x0,
+        sin_t * dx + cos_t * dy + y0,
+    )
+    return x_rot, y_rot
 
 def count(
     camera: CodedMaskCamera,
     data: npt.NDArray,
-    rot_angle: int | float = 0.0,
+    rot_angle: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    offset_xy: tuple[float, float] = (0.0, 0.0),
     centre: tuple[float, float] = (0.0, 0.0),
-) -> tuple[npt.NDArray, npt.NDArray]:
+) -> tuple[npt.NDArray, tuple[npt.NDArray, npt.NDArray]]:
     """
     Create 2D histogram of detector counts from event data.
 
     Args:
         camera: CodedMaskCamera object containing detector binning
         data: Array of event data with `X` and `Y` coordinates
-        rot_angle: Rotation angle between detector and mask plate, default=`0.0` [deg]
-        centre: Pivot point `(x0, y0)` of the rotation, default=`(0.0, 0.0)`
+        rot_angle: Rotation angles (X, Y, Z) between detector and mask plate, in [deg]
+        centre: Pivot point `(x0, y0)` of the rotation along Z-axis, in [mm]
+        offset_xy: Coordinate of the tilt axis pivot along (X, Y) axes, in [mm]
 
     Returns:
         2D array of binned detector counts
     """
-    bins = camera.bins_detector
-    xcoords, ycoords = (
-        (data["X"], data["Y"]) if not rot_angle
-        else _rotate_coords(data["X"], data["Y"], centre, rot_angle)
-    )
-    counts, *_ = np.histogram2d(ycoords, xcoords, bins=[bins.y, bins.x])
-    # - we mask the binned detector counts for the camera bulk to remove
-    #   those photons that fall in the dead zone
-    # PN: we do NOT multiply for the bulk, since we do not want to modify
-    #     the observed data (the bulk represents the sensitivity profile
-    #     of the detector and generally has values in the [0, 1] interval)
+    bins = [camera.bins_detector.y, camera.bins_detector.x]
+    xcoords, ycoords = data["X"], data["Y"]
+
+    # accounts for misalignments betwen coded-mask plate and detector plane
+    if rot_angle[2]:  # mask rot around Z-ax --> in-plane rotation
+        xcoords, ycoords = _rot_coords_z(xcoords, ycoords, centre, rot_angle[-1])
+    if rot_angle[1]:  # mask rot around Y-ax --> effect on detector plane X-ax
+        xcoords = _rot_coords_xy(xcoords, offset_xy[0], rot_angle[1])
+    if rot_angle[0]:  # mask rot around X-ax --> effect on detector plane Y-ax
+        ycoords = _rot_coords_xy(ycoords, offset_xy[1], rot_angle[0])
+
+    counts, *_ = np.histogram2d(ycoords, xcoords, bins=bins)
     bulk_mask = (camera.bulk > 0)
     return counts * bulk_mask, bins
 
