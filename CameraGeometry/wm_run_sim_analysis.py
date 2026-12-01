@@ -149,7 +149,7 @@ if __name__ == '__main__':
     # - pars ----------------------------------------------------------------------------------------
     energy_band = (2.0, 50.0)     # [keV]
 
-    UPS_FINE, UPS_COARSE = 5, 1
+    UPS_FINE, UPS_COARSE = 2, 1
     hide_bulk_els_y = 1.5         # [mm] 
 
     # wfm: CodedMaskCamera = codedmask(mask_fpath, 5, 1, hide_bulk_els_y=1.5)
@@ -161,11 +161,11 @@ if __name__ == '__main__':
     sims: list[tuple[str, str]] = []
 
     # ---------   BASELINE   ---------
-    # field = 'baseline'
-    # simpaths = select_sims(f"{sims_parent}/{field}")
-    # sims += [
-    #     (p, Path(f"{sims_out}/{field}")) for p in simpaths
-    # ]
+    field = 'baseline'
+    simpaths = select_sims(f"{sims_parent}/{field}")
+    sims += [
+        (p, Path(f"{sims_out}/{field}")) for p in simpaths
+    ]
 
     # ---------   MASK   ---------
     # - ROTATIONS
@@ -219,45 +219,46 @@ if __name__ == '__main__':
     # exit()
 
     # - analyse camera geometry sims ----------------------------------------------------------------
-    # analyse_geomsims(
-    #     sims=sims,
-    #     energy_band=energy_band,
-    #     camera_factory=get_wfm,
-    #     n_workers=4,
-    #     #
-    #     psfy=True,                                      # NOTE: seems to be better with std SDDres somehow .-.
-    #     psf_crp_xyoff=(2 + UPS_FINE, 5 * UPS_COARSE),
-    #     log_progress=False,
-    #     src_fitter_kws=None,
-    #     phs_corr=None,
-    # )
+    analyse_geomsims(
+        sims=sims,
+        energy_band=energy_band,
+        camera_factory=get_wfm,
+        n_workers=3,
+        #
+        psfy=False,                                      # NOTE: seems to be better with std SDDres somehow .-.
+        psf_crp_xyoff=(2 + UPS_FINE, 5 * UPS_COARSE),
+        log_progress=False,
+        src_fitter_kws=None,
+        phs_corr=None,
+    )
 
-    # - analyse camera geometry sims | mask-SDDplane Rots Corrections -------------------------------
-    vals: list[float] = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0]  # [arcmin]
+    # # - analyse camera geometry sims | mask-SDDplane Rots Corrections -------------------------------
+    # wfm = get_wfm()
+    # vals: list[float] = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0]  # [arcmin]
 
-    sims_strp = [str(s[0].name) for s in sims]
-    loop = tqdm(enumerate(sims_strp), desc='CamGeom - RotCorrs')
+    # sims_strp = [str(s[0].name) for s in sims]
+    # loop = tqdm(enumerate(sims_strp), desc='CamGeom - RotCorrs')
 
-    for idx, s in loop:
-        for val in vals:
-            if str(val) in s:
-                loop.set_description_str(f'R: {val} arcmin')
-                c_angle = -val / 60 # [deg]
-                phs_corr = dict(
-                    rot_angle=(0.0, 0.0, c_angle),
-                    offset_xy=(0.0, 0.0),
-                    centre=(0.0, 0.0),
-                )
-                analyse_camgeom(
-                    in_out_fpaths=sims[idx],
-                    camera=get_wfm(),
-                    energy_band=energy_band,
-                    vignetting=True,
-                    psfy=True,
-                    log_progress=True,
-                    psf_crp_xyoff=(2 + UPS_FINE, 5 * UPS_COARSE),
-                    phs_corr=phs_corr,
-                )
+    # for idx, s in loop:
+    #     for val in vals:
+    #         if str(val) in s:
+    #             loop.set_description_str(f'R: {val} arcmin')
+    #             c_angle = -val / 60 # [deg]
+    #             phs_corr = dict(
+    #                 rot_angle=(0.0, 0.0, c_angle),
+    #                 offset_xy=(0.0, 0.0),
+    #                 centre=(0.0, 0.0),
+    #             )
+    #             analyse_camgeom(
+    #                 in_out_fpaths=sims[idx],
+    #                 camera=wfm,
+    #                 energy_band=energy_band,
+    #                 vignetting=True,
+    #                 psfy=False,
+    #                 log_progress=True,
+    #                 psf_crp_xyoff=(2 + UPS_FINE, 5 * UPS_COARSE),
+    #                 phs_corr=phs_corr,
+    #             )
 
 
 # end

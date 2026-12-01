@@ -125,7 +125,7 @@ def main(
 
 
 if __name__ == '__main__':
-    DATASET: str = 'reconstructed'
+    DATASET: str = 'detected'
     ID_CAM: str = 'cam1a'
     DIRPATH: str = '/mnt/dbb8f47e-da06-47bf-8ef5-038092af70f7/Edos_Magnificent_Manor/PhD_AASS/Coding/IROS_Data/Simulations/CameraGeometry/mask_warps/mask_y_warps'
 
@@ -154,7 +154,7 @@ if __name__ == '__main__':
 
     # print(CASE_STUDY)
 
-    main(CASE_STUDY, dataset=DATASET, camID=ID_CAM, n_workers=4)
+    main(CASE_STUDY, dataset=DATASET, camID=ID_CAM, n_workers=3)
 
 
 # end
