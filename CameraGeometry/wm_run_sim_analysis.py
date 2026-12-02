@@ -149,7 +149,7 @@ if __name__ == '__main__':
     # - pars ----------------------------------------------------------------------------------------
     energy_band = (2.0, 50.0)     # [keV]
 
-    UPS_FINE, UPS_COARSE = 2, 1
+    UPS_FINE, UPS_COARSE = 5, 1
     hide_bulk_els_y = 1.5         # [mm] 
 
     # wfm: CodedMaskCamera = codedmask(mask_fpath, 5, 1, hide_bulk_els_y=1.5)
@@ -161,11 +161,11 @@ if __name__ == '__main__':
     sims: list[tuple[str, str]] = []
 
     # ---------   BASELINE   ---------
-    field = 'baseline'
-    simpaths = select_sims(f"{sims_parent}/{field}")
-    sims += [
-        (p, Path(f"{sims_out}/{field}")) for p in simpaths
-    ]
+    # field = 'baseline'
+    # simpaths = select_sims(f"{sims_parent}/{field}")
+    # sims += [
+    #     (p, Path(f"{sims_out}/{field}")) for p in simpaths
+    # ]
 
     # ---------   MASK   ---------
     # - ROTATIONS
@@ -174,11 +174,11 @@ if __name__ == '__main__':
     # sims += [
     #     (p, Path(f"{sims_out}/{field}")) for p in simpaths
     # ]
-    field = 'mask_rots/mask_z_rots'
-    simpaths = select_sims(f"{sims_parent}/{field}")
-    sims += [
-        (p, Path(f"{sims_out}/{field}")) for p in simpaths
-    ]
+    # field = 'mask_rots/mask_z_rots'
+    # simpaths = select_sims(f"{sims_parent}/{field}")
+    # sims += [
+    #     (p, Path(f"{sims_out}/{field}")) for p in simpaths
+    # ]
 
     # - PLATE WARPING
     # field = 'mask_warps/mask_y_warps'
@@ -206,14 +206,13 @@ if __name__ == '__main__':
     #     ]
 
     # - IN-PLANE SDD ROTATIONS
-    # vals: list[float] = [1.0, 2.0, 3.0, 4.0]  # [arcmin]
-    # for val in vals:
-    #     field = f'sdd_plane_inrots/sdd_z_plane_inrots/z_plane_inrots_{val}arcmin'
-    #     simpaths = select_sims(f"{sims_parent}/{field}")
-    #     sims += [
-    #         (p, Path(f"{sims_out}/{field}")) for p in simpaths
-    #     ]
-
+    vals: list[float] = [1.0, 2.0, 3.0, 4.0]  # [arcmin]
+    for val in vals:
+        field = f'sdd_plane_inrots/sdd_z_plane_inrots/z_plane_inrots_{val}arcmin'
+        simpaths = select_sims(f"{sims_parent}/{field}")
+        sims += [
+            (p, Path(f"{sims_out}/{field}")) for p in simpaths
+        ]
 
     # print(len(sims), [p[-1].name for p in sims])
     # exit()
@@ -223,9 +222,9 @@ if __name__ == '__main__':
         sims=sims,
         energy_band=energy_band,
         camera_factory=get_wfm,
-        n_workers=3,
+        n_workers=4,
         #
-        psfy=False,                                      # NOTE: seems to be better with std SDDres somehow .-.
+        psfy=True,                                      # NOTE: seems to be better with std SDDres somehow .-.
         psf_crp_xyoff=(2 + UPS_FINE, 5 * UPS_COARSE),
         log_progress=False,
         src_fitter_kws=None,
