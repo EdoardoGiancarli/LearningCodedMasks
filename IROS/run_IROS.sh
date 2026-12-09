@@ -4,20 +4,28 @@ echo ""
 uv run IROSrec_pipeline__argparsed.py --help
 
 # uv run IROSrec_pipeline__argparsed.py \
-#    --run Crab_rec_1ks_2-50keV \
-#    --skyfield IROSDummy \
-#    --datadir baseline_2-50keV_1ks \
-#    --energy_range 2.0 50.0 \
-#    --hide_bulk_els_y 1.5 \
-#    --max_iters 3 \
+#     --run lmc_rec_bkgsub_10ks_2-50keV \
+#     --skyfield LMC \
+#     --datadir lmc_2-50keV_10ks \
+#     --energy_range 2.0 50.0 \
+#     --hide_bulk_els_y 1.5 \
+#     --compose_unit \
+#     --max_iters 20 \
+#     --smoothing \
+#     --smoothing_snr_thresh 10.0 \
+#     --baseline_irosrec /mnt/dbb8f47e-da06-47bf-8ef5-038092af70f7/Edos_Magnificent_Manor/PhD_AASS/Coding/IROS_Data/Outputs/OutLMC/lmc_2-50keV_10ks/lmc_rec_10ks_2-50keV/ \
 
 # uv run IROSrec_pipeline__argparsed.py \
-#    --run Crab_rec_1ks_2-6keV \
-#    --skyfield IROSDummy \
-#    --datadir baseline_2-50keV_1ks \
-#    --energy_range 2.0 6.0 \
-#    --hide_bulk_els_y 1.5 \
-#    --max_iters 3 \
+#     --run cyg_rec_bkgsub_10ks_2-50keV \
+#     --skyfield Cygnus \
+#     --datadir cygnus_2-50keV_10ks \
+#     --energy_range 2.0 50.0 \
+#     --hide_bulk_els_y 1.5 \
+#     --compose_unit \
+#     --max_iters 20 \
+#     --smoothing \
+#     --smoothing_snr_thresh 10.0 \
+#     --baseline_irosrec /mnt/dbb8f47e-da06-47bf-8ef5-038092af70f7/Edos_Magnificent_Manor/PhD_AASS/Coding/IROS_Data/Outputs/OutCygnus/cygnus_2-50keV_10ks/cyg_rec_10ks_2-50keV/ \
    
 
 # uv run IROSrec_pipeline__argparsed.py \
